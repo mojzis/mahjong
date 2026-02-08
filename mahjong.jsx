@@ -1,5 +1,81 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 
+// ═══ TRANSLATIONS ═══
+const translations = {
+  en: {
+    title: 'Mahjong Solitaire',
+    subtitle: 'Ad-free tile matching',
+    gameMode: 'Game Mode',
+    trayMatch: 'Tray Match',
+    pairs: 'Pairs',
+    triplets: 'Triplets',
+    trayDesc: "Tap tiles into the drawer (7 slots). 3 matching tiles vanish! But tiles underneath are hidden \u2014 you must uncover them first. Don\u2019t let the drawer overflow!",
+    pairsDesc: 'Match pairs of identical uncovered tiles to clear the board.',
+    tripletsDesc: 'Match triplets of identical uncovered tiles. Hidden layers add risk!',
+    chooseLevel: 'Choose Level',
+    selectLevel: 'Select Level',
+    back: 'Back',
+    unlockAll: 'unlock all',
+    levels: 'Levels',
+    hiddenTilesHint: 'Hidden tiles are revealed as you clear what\u2019s on top',
+    matchTwo: 'Match 2 identical uncovered tiles',
+    matchThree: 'Match 3 identical uncovered tiles',
+    selected: 'Selected',
+    drawer: 'Drawer',
+    oneSlotLeft: 'One slot left!',
+    slotsFree: '{free} of {total} slots free',
+    levelComplete: 'Level {level} Complete!',
+    score: 'Score',
+    moves: 'moves',
+    nextLevel: 'Level {level}',
+    replay: 'Replay',
+    drawerFull: 'Drawer Full!',
+    useUndo: 'Use an undo or try again!',
+    betterLuck: 'Better luck next time!',
+    undo: 'Undo',
+    retry: 'Retry',
+    noMovesLeft: 'No Moves Left',
+    shuffle: 'Shuffle',
+    language: 'Language',
+  },
+  cs: {
+    title: 'Mahjong Solitaire',
+    subtitle: 'Hra s kamenky bez reklam',
+    gameMode: 'Herní režim',
+    trayMatch: 'Zásobník',
+    pairs: 'Páry',
+    triplets: 'Trojice',
+    trayDesc: 'Poklepejte na kameny a přesuňte je do zásobníku (7 míst). 3 stejné kameny zmizí! Kameny pod nimi jsou skryté \u2014 nejprve je musíte odkrýt. Nenechte zásobník přetéct!',
+    pairsDesc: 'Spojte páry stejných odkrytých kamenů a vyčistěte hrací plochu.',
+    tripletsDesc: 'Spojte trojice stejných odkrytých kamenů. Skryté vrstvy přidávají riziko!',
+    chooseLevel: 'Vybrat úroveň',
+    selectLevel: 'Výběr úrovně',
+    back: 'Zpět',
+    unlockAll: 'odemknout vše',
+    levels: 'Úrovně',
+    hiddenTilesHint: 'Skryté kameny se odkryjí, když odstraníte kameny nad nimi',
+    matchTwo: 'Spojte 2 stejné odkryté kameny',
+    matchThree: 'Spojte 3 stejné odkryté kameny',
+    selected: 'Vybráno',
+    drawer: 'Zásobník',
+    oneSlotLeft: 'Zbývá jedno místo!',
+    slotsFree: '{free} ze {total} míst volných',
+    levelComplete: 'Úroveň {level} dokončena!',
+    score: 'Skóre',
+    moves: 'tahů',
+    nextLevel: 'Úroveň {level}',
+    replay: 'Znovu',
+    drawerFull: 'Zásobník plný!',
+    useUndo: 'Použijte zpět nebo to zkuste znovu!',
+    betterLuck: 'Příště se bude dařit lépe!',
+    undo: 'Zpět',
+    retry: 'Zkusit znovu',
+    noMovesLeft: 'Žádné tahy',
+    shuffle: 'Zamíchat',
+    language: 'Jazyk',
+  },
+};
+
 const ALL_SYMBOLS = [
   '🌸','🌺','🌻','🌷','🌹','🍀','🍁','🌿','🎋','🌴',
   '🐉','🐦','🦋','🐢','🐟','🦊','🐼','🐨',
@@ -90,6 +166,9 @@ function assignSymbols(layout, level) {
 const TILE_W = 52, TILE_H = 60, GAP = 4, Z_OX = 3, Z_OY = 3, EDGE = 4;
 
 export default function MahjongTrayMatch() {
+  const [lang, setLang] = useState(() => {
+    try { return localStorage.getItem('mahjong_lang') || 'en'; } catch { return 'en'; }
+  });
   const [screen, setScreen] = useState('menu');
   const [mode, setMode] = useState('tray');
   const [level, setLevel] = useState(1);
@@ -114,6 +193,19 @@ export default function MahjongTrayMatch() {
   const [undosLeft, setUndosLeft] = useState(3);
   const [shufflesLeft, setShufflesLeft] = useState(1);
   const timerRef = useRef(null);
+
+  const t = useCallback((key, params) => {
+    let str = (translations[lang] && translations[lang][key]) || translations.en[key] || key;
+    if (params) {
+      Object.entries(params).forEach(([k, v]) => { str = str.replace(`{${k}}`, v); });
+    }
+    return str;
+  }, [lang]);
+
+  const changeLang = useCallback((newLang) => {
+    setLang(newLang);
+    try { localStorage.setItem('mahjong_lang', newLang); } catch {}
+  }, []);
 
   const matchSize = mode === 'pairs' ? 2 : 3;
   const isTrayMode = mode === 'tray';
@@ -282,36 +374,53 @@ export default function MahjongTrayMatch() {
 
   const sortedTiles = useMemo(() => [...tiles].sort((a, b) => a.z - b.z || a.row - b.row || a.col - b.col), [tiles]);
 
+  // Language selector component
+  const LangSelector = () => (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 10, justifyContent: 'center', marginBottom: 20 }}>
+      <span style={{ color: '#a8c4a0', fontSize: 15, fontWeight: 600 }}>{t('language')}:</span>
+      <div style={{ display: 'flex', gap: 8 }}>
+        {[['en', 'English', '🇬🇧'], ['cs', 'Čeština', '🇨🇿']].map(([code, label, flag]) => (
+          <button key={code} onClick={() => changeLang(code)} style={{
+            padding: '10px 18px', borderRadius: 12, fontSize: 16, fontWeight: 600, cursor: 'pointer',
+            border: lang === code ? '2px solid #6aad6a' : '2px solid rgba(255,255,255,0.15)',
+            background: lang === code ? 'rgba(106,173,106,0.2)' : 'rgba(255,255,255,0.06)',
+            color: lang === code ? '#a8e6a8' : '#8a9a82',
+            transition: 'all 0.2s', minWidth: 120,
+          }}>{flag} {label}</button>
+        ))}
+      </div>
+    </div>
+  );
+
   // ═══ MENU ═══
   if (screen === 'menu') {
     return (
       <div style={fullScreen}>
         <div style={cardStyle}>
           <div style={{ fontSize: 52, marginBottom: 8 }}>🀄</div>
-          <h1 style={{ color: '#f0e6d2', fontSize: 30, fontWeight: 700, margin: '0 0 4px' }}>Mahjong Solitaire</h1>
-          <p style={{ color: '#a8c4a0', fontSize: 14, margin: '0 0 28px' }}>Ad-free tile matching</p>
-          <div style={{ marginBottom: 20 }}>
-            <label style={labelStyle}>Game Mode</label>
-            <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
-              {[['tray', '🗃️ Tray Match'], ['pairs', '👫 Pairs'], ['triplets', '👪 Triplets']].map(([v, l]) => (
+          <h1 style={{ color: '#f0e6d2', fontSize: 32, fontWeight: 700, margin: '0 0 4px' }}>{t('title')}</h1>
+          <p style={{ color: '#a8c4a0', fontSize: 16, margin: '0 0 24px' }}>{t('subtitle')}</p>
+          <LangSelector />
+          <div style={{ marginBottom: 24 }}>
+            <label style={labelStyle}>{t('gameMode')}</label>
+            <div style={{ display: 'flex', gap: 10, marginTop: 10 }}>
+              {[['tray', t('trayMatch')], ['pairs', t('pairs')], ['triplets', t('triplets')]].map(([v, l]) => (
                 <button key={v} onClick={() => setMode(v)} style={menuBtn(mode === v)}>{l}</button>
               ))}
             </div>
           </div>
-          <div style={{ background: 'rgba(255,255,255,0.04)', borderRadius: 12, padding: '12px 16px', marginBottom: 24, border: '1px solid rgba(255,255,255,0.06)' }}>
-            <p style={{ color: '#c4d4b8', fontSize: 13, margin: 0, lineHeight: 1.6 }}>
-              {mode === 'tray'
-                ? '🗃️ Tap tiles into the drawer (7 slots). 3 matching tiles vanish! But tiles underneath are hidden — you must uncover them first. Don\'t let the drawer overflow!'
-                : mode === 'pairs'
-                  ? '👫 Match pairs of identical uncovered tiles to clear the board.'
-                  : '👪 Match triplets of identical uncovered tiles. Hidden layers add risk!'}
+          <div style={{ background: 'rgba(255,255,255,0.04)', borderRadius: 14, padding: '14px 18px', marginBottom: 28, border: '1px solid rgba(255,255,255,0.06)' }}>
+            <p style={{ color: '#c4d4b8', fontSize: 15, margin: 0, lineHeight: 1.7 }}>
+              {mode === 'tray' ? t('trayDesc')
+                : mode === 'pairs' ? t('pairsDesc')
+                  : t('tripletsDesc')}
             </p>
           </div>
           <button onClick={() => setScreen('levels')} style={{
-            width: '100%', padding: '16px', borderRadius: 14, border: 'none',
+            width: '100%', padding: '18px', borderRadius: 16, border: 'none',
             background: 'linear-gradient(135deg, #4a9a4a, #2d7a2d)', color: '#fff',
-            fontSize: 20, fontWeight: 700, cursor: 'pointer', boxShadow: '0 4px 16px rgba(45,122,45,0.4)',
-          }}>▶ Choose Level</button>
+            fontSize: 22, fontWeight: 700, cursor: 'pointer', boxShadow: '0 4px 16px rgba(45,122,45,0.4)',
+          }}>▶ {t('chooseLevel')}</button>
         </div>
       </div>
     );
@@ -321,13 +430,13 @@ export default function MahjongTrayMatch() {
   if (screen === 'levels') {
     return (
       <div style={fullScreen}>
-        <div style={{ ...cardStyle, maxWidth: 520, padding: '36px 32px' }}>
-          <button onClick={() => setScreen('menu')} style={{ ...btnStyle('#5a4a3a'), position: 'absolute', top: 16, left: 16 }}>← Back</button>
-          <h2 style={{ color: '#f0e6d2', fontSize: 24, margin: '0 0 4px' }}>Select Level</h2>
-          <p style={{ color: '#8aaa82', fontSize: 13, margin: '0 0 24px' }}>
-            {mode === 'tray' ? '🗃️ Tray Match' : mode === 'pairs' ? '👫 Pairs' : '👪 Triplets'}
+        <div style={{ ...cardStyle, maxWidth: 540, padding: '40px 36px' }}>
+          <button onClick={() => setScreen('menu')} style={{ ...btnStyle('#5a4a3a'), position: 'absolute', top: 18, left: 18 }}>← {t('back')}</button>
+          <h2 style={{ color: '#f0e6d2', fontSize: 26, margin: '0 0 6px' }}>{t('selectLevel')}</h2>
+          <p style={{ color: '#8aaa82', fontSize: 15, margin: '0 0 24px' }}>
+            {mode === 'tray' ? t('trayMatch') : mode === 'pairs' ? t('pairs') : t('triplets')}
           </p>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: 8, maxWidth: 400, margin: '0 auto' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 10, maxWidth: 420, margin: '0 auto' }}>
             {Array.from({ length: 30 }).map((_, i) => {
               const lvl = i + 1;
               const unlocked = lvl <= maxLevel;
@@ -335,20 +444,21 @@ export default function MahjongTrayMatch() {
               return (
                 <button key={lvl} onClick={() => unlocked && startGame(lvl)} disabled={!unlocked}
                   style={{
-                    width: '100%', aspectRatio: '1', borderRadius: 12,
+                    width: '100%', aspectRatio: '1', borderRadius: 14,
                     border: unlocked ? '2px solid rgba(106,173,106,0.4)' : '2px solid rgba(255,255,255,0.06)',
                     background: unlocked ? 'rgba(106,173,106,0.15)' : 'rgba(255,255,255,0.03)',
-                    color: unlocked ? '#a8e6a8' : '#4a5a44', fontSize: 18, fontWeight: 700,
+                    color: unlocked ? '#a8e6a8' : '#4a5a44', fontSize: 22, fontWeight: 700,
                     cursor: unlocked ? 'pointer' : 'default',
                     display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
+                    minHeight: 56,
                   }}>
                   {unlocked ? lvl : '🔒'}
-                  {unlocked && <span style={{ fontSize: 9, color: '#6a8a62', marginTop: 2 }}>{cfg.targetTiles}</span>}
+                  {unlocked && <span style={{ fontSize: 10, color: '#6a8a62', marginTop: 3 }}>{cfg.targetTiles}</span>}
                 </button>
               );
             })}
           </div>
-          <button onClick={() => setMaxLevel(30)} style={{ ...btnStyle('transparent'), marginTop: 16, fontSize: 11, color: '#4a5a44', border: 'none' }}>unlock all</button>
+          <button onClick={() => setMaxLevel(30)} style={{ ...btnStyle('transparent'), marginTop: 18, fontSize: 13, color: '#4a5a44', border: 'none' }}>{t('unlockAll')}</button>
         </div>
       </div>
     );
@@ -361,8 +471,8 @@ export default function MahjongTrayMatch() {
       fontFamily: "'Segoe UI', system-ui, -apple-system, sans-serif",
       display: 'flex', flexDirection: 'column', alignItems: 'center', padding: '10px 8px',
     }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', flexWrap: 'wrap', gap: 6, marginBottom: 6, width: '100%', maxWidth: 750 }}>
-        <button onClick={() => { setRunning(false); setScreen('levels'); }} style={btnStyle('#5a4a3a')}>← Levels</button>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 8, width: '100%', maxWidth: 800 }}>
+        <button onClick={() => { setRunning(false); setScreen('levels'); }} style={btnStyle('#5a4a3a')}>← {t('levels')}</button>
         <div style={statStyle}>Lv.{level}</div>
         <div style={statStyle}>🏆 {score}</div>
         <div style={statStyle}>⏱ {formatTime(timer)}</div>
@@ -381,10 +491,10 @@ export default function MahjongTrayMatch() {
         <button onClick={() => startGame(level)} style={btnStyle('#2d7a2d')}>🔄</button>
       </div>
 
-      <div style={{ color: '#8aaa82', fontSize: 12, marginBottom: 6, textAlign: 'center' }}>
-        {isTrayMode ? 'Hidden tiles 🀄 are revealed as you clear what\'s on top'
-          : mode === 'pairs' ? 'Match 2 identical uncovered tiles' : 'Match 3 identical uncovered tiles'}
-        {!isTrayMode && selected.length > 0 && <span style={{ color: '#c4d488', marginLeft: 12 }}>Selected: {selected.length}/{matchSize}</span>}
+      <div style={{ color: '#8aaa82', fontSize: 14, marginBottom: 8, textAlign: 'center' }}>
+        {isTrayMode ? t('hiddenTilesHint')
+          : mode === 'pairs' ? t('matchTwo') : t('matchThree')}
+        {!isTrayMode && selected.length > 0 && <span style={{ color: '#c4d488', marginLeft: 12 }}>{t('selected')}: {selected.length}/{matchSize}</span>}
       </div>
 
       {/* Board */}
@@ -434,7 +544,7 @@ export default function MahjongTrayMatch() {
       {/* Tray */}
       {isTrayMode && (
         <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-          <div style={{ color: '#5a7a52', fontSize: 11, fontWeight: 600, marginBottom: 5, textTransform: 'uppercase', letterSpacing: 1.5 }}>Drawer</div>
+          <div style={{ color: '#5a7a52', fontSize: 13, fontWeight: 600, marginBottom: 5, textTransform: 'uppercase', letterSpacing: 1.5 }}>{t('drawer')}</div>
           <div style={{
             display: 'flex', gap: 4, padding: '8px 14px',
             background: 'rgba(0,0,0,0.4)', borderRadius: 16,
@@ -470,8 +580,8 @@ export default function MahjongTrayMatch() {
               );
             })}
           </div>
-          <div style={{ color: tray.length >= TRAY_MAX - 1 ? '#e8a080' : '#5a7a52', fontSize: 11, marginTop: 5, fontWeight: 600 }}>
-            {tray.length >= TRAY_MAX - 1 && tray.length < TRAY_MAX ? '⚠️ One slot left!' : `${TRAY_MAX - tray.length} of ${TRAY_MAX} slots free`}
+          <div style={{ color: tray.length >= TRAY_MAX - 1 ? '#e8a080' : '#5a7a52', fontSize: 13, marginTop: 5, fontWeight: 600 }}>
+            {tray.length >= TRAY_MAX - 1 && tray.length < TRAY_MAX ? `⚠️ ${t('oneSlotLeft')}` : t('slotsFree', { free: TRAY_MAX - tray.length, total: TRAY_MAX })}
           </div>
         </div>
       )}
@@ -480,34 +590,34 @@ export default function MahjongTrayMatch() {
       {gameWon && (
         <Overlay>
           <div style={{ fontSize: 52, marginBottom: 8 }}>⭐</div>
-          <h2 style={{ color: '#f0e6d2', fontSize: 26, margin: '0 0 4px' }}>Level {level} Complete!</h2>
-          <p style={{ color: '#a8c4a0', fontSize: 15, margin: '0 0 6px' }}>Score: {score} • {formatTime(timer)}</p>
-          <p style={{ color: '#8aaa82', fontSize: 13, margin: '0 0 20px' }}>{moves} moves</p>
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
-            {level < 30 && <button onClick={() => startGame(level + 1)} style={{ ...btnStyle('#2d7a2d'), padding: '12px 18px', fontSize: 15 }}>Level {level + 1} →</button>}
-            <button onClick={() => startGame(level)} style={{ ...btnStyle('#5a4a3a'), padding: '12px 18px', fontSize: 15 }}>🔄 Replay</button>
-            <button onClick={() => { setRunning(false); setScreen('levels'); }} style={{ ...btnStyle('#3a3a5a'), padding: '12px 18px', fontSize: 15 }}>📋 Levels</button>
+          <h2 style={{ color: '#f0e6d2', fontSize: 28, margin: '0 0 6px' }}>{t('levelComplete', { level })}</h2>
+          <p style={{ color: '#a8c4a0', fontSize: 17, margin: '0 0 6px' }}>{t('score')}: {score} • {formatTime(timer)}</p>
+          <p style={{ color: '#8aaa82', fontSize: 15, margin: '0 0 22px' }}>{moves} {t('moves')}</p>
+          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', justifyContent: 'center' }}>
+            {level < 30 && <button onClick={() => startGame(level + 1)} style={{ ...btnStyle('#2d7a2d'), padding: '14px 22px', fontSize: 17 }}>{t('nextLevel', { level: level + 1 })} →</button>}
+            <button onClick={() => startGame(level)} style={{ ...btnStyle('#5a4a3a'), padding: '14px 22px', fontSize: 17 }}>🔄 {t('replay')}</button>
+            <button onClick={() => { setRunning(false); setScreen('levels'); }} style={{ ...btnStyle('#3a3a5a'), padding: '14px 22px', fontSize: 17 }}>📋 {t('levels')}</button>
           </div>
         </Overlay>
       )}
       {gameOver && !gameWon && (
         <Overlay color="red">
-          <div style={{ fontSize: 48, marginBottom: 12 }}>😔</div>
-          <h2 style={{ color: '#f0e6d2', fontSize: 24, margin: '0 0 8px' }}>Drawer Full!</h2>
-          <p style={{ color: '#c4a888', fontSize: 14, margin: '0 0 20px' }}>{undosLeft > 0 ? 'Use an undo or try again!' : 'Better luck next time!'}</p>
-          <div style={{ display: 'flex', gap: 10 }}>
-            {undosLeft > 0 && undoStack.length > 0 && <button onClick={handleUndo} style={{ ...btnStyle('#7a5a2a'), flex: 1, padding: 14, fontSize: 16 }}>↩ Undo ({undosLeft})</button>}
-            <button onClick={() => startGame(level)} style={{ ...btnStyle('#2d7a2d'), flex: 1, padding: 14, fontSize: 16 }}>🔄 Retry</button>
+          <div style={{ fontSize: 52, marginBottom: 12 }}>😔</div>
+          <h2 style={{ color: '#f0e6d2', fontSize: 26, margin: '0 0 10px' }}>{t('drawerFull')}</h2>
+          <p style={{ color: '#c4a888', fontSize: 16, margin: '0 0 22px' }}>{undosLeft > 0 ? t('useUndo') : t('betterLuck')}</p>
+          <div style={{ display: 'flex', gap: 12 }}>
+            {undosLeft > 0 && undoStack.length > 0 && <button onClick={handleUndo} style={{ ...btnStyle('#7a5a2a'), flex: 1, padding: 16, fontSize: 18 }}>↩ {t('undo')} ({undosLeft})</button>}
+            <button onClick={() => startGame(level)} style={{ ...btnStyle('#2d7a2d'), flex: 1, padding: 16, fontSize: 18 }}>🔄 {t('retry')}</button>
           </div>
         </Overlay>
       )}
       {gameStuck && !gameWon && !isTrayMode && (
         <Overlay color="amber">
-          <div style={{ fontSize: 48, marginBottom: 12 }}>🤔</div>
-          <h2 style={{ color: '#f0e6d2', fontSize: 24, margin: '0 0 8px' }}>No Moves Left</h2>
-          <div style={{ display: 'flex', gap: 10 }}>
-            <button onClick={doShuffle} style={{ ...btnStyle('#7a5a2a'), flex: 1, padding: 14, fontSize: 16 }}>🔀 Shuffle</button>
-            <button onClick={() => startGame(level)} style={{ ...btnStyle('#2d7a2d'), flex: 1, padding: 14, fontSize: 16 }}>🔄 Retry</button>
+          <div style={{ fontSize: 52, marginBottom: 12 }}>🤔</div>
+          <h2 style={{ color: '#f0e6d2', fontSize: 26, margin: '0 0 10px' }}>{t('noMovesLeft')}</h2>
+          <div style={{ display: 'flex', gap: 12 }}>
+            <button onClick={doShuffle} style={{ ...btnStyle('#7a5a2a'), flex: 1, padding: 16, fontSize: 18 }}>🔀 {t('shuffle')}</button>
+            <button onClick={() => startGame(level)} style={{ ...btnStyle('#2d7a2d'), flex: 1, padding: 16, fontSize: 18 }}>🔄 {t('retry')}</button>
           </div>
         </Overlay>
       )}
@@ -521,14 +631,14 @@ function Overlay({ children, color = 'green' }) {
   const bdr = color === 'red' ? '#9a3a3a' : color === 'amber' ? '#9a6a3a' : '#4a9a4a';
   return (
     <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.65)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}>
-      <div style={{ background: `linear-gradient(135deg, ${bg}, ${bg}ee)`, borderRadius: 24, padding: '40px 36px', textAlign: 'center', border: `2px solid ${bdr}`, boxShadow: '0 20px 60px rgba(0,0,0,0.5)', maxWidth: 420, width: '90%' }}>{children}</div>
+      <div style={{ background: `linear-gradient(135deg, ${bg}, ${bg}ee)`, borderRadius: 24, padding: '44px 40px', textAlign: 'center', border: `2px solid ${bdr}`, boxShadow: '0 20px 60px rgba(0,0,0,0.5)', maxWidth: 460, width: '92%' }}>{children}</div>
     </div>
   );
 }
 
 const fullScreen = { minHeight: '100vh', background: 'linear-gradient(135deg, #0d3320 0%, #1a5c2a 50%, #0d3320 100%)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: "'Segoe UI', system-ui, -apple-system, sans-serif" };
-const cardStyle = { background: 'rgba(255,255,255,0.07)', backdropFilter: 'blur(20px)', borderRadius: 24, padding: '44px 36px', maxWidth: 460, width: '92%', textAlign: 'center', border: '1px solid rgba(255,255,255,0.12)', boxShadow: '0 20px 60px rgba(0,0,0,0.4)', position: 'relative' };
-const btnStyle = (bg) => ({ padding: '8px 12px', borderRadius: 10, border: '1px solid rgba(255,255,255,0.15)', background: bg, color: '#e8e0d4', fontSize: 13, fontWeight: 600, cursor: 'pointer', transition: 'all 0.15s', whiteSpace: 'nowrap' });
-const statStyle = { padding: '6px 10px', borderRadius: 8, background: 'rgba(255,255,255,0.07)', color: '#c4d4b8', fontSize: 13, fontWeight: 600, border: '1px solid rgba(255,255,255,0.08)' };
-const labelStyle = { color: '#c4d4b8', fontSize: 13, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 1 };
-const menuBtn = (active) => ({ flex: 1, padding: '12px 6px', borderRadius: 12, border: active ? '2px solid #6aad6a' : '2px solid rgba(255,255,255,0.1)', background: active ? 'rgba(106,173,106,0.15)' : 'rgba(255,255,255,0.04)', color: active ? '#a8e6a8' : '#8a9a82', fontSize: 14, fontWeight: 600, cursor: 'pointer', transition: 'all 0.2s' });
+const cardStyle = { background: 'rgba(255,255,255,0.07)', backdropFilter: 'blur(20px)', borderRadius: 24, padding: '48px 40px', maxWidth: 500, width: '94%', textAlign: 'center', border: '1px solid rgba(255,255,255,0.12)', boxShadow: '0 20px 60px rgba(0,0,0,0.4)', position: 'relative' };
+const btnStyle = (bg) => ({ padding: '12px 16px', borderRadius: 12, border: '1px solid rgba(255,255,255,0.15)', background: bg, color: '#e8e0d4', fontSize: 16, fontWeight: 600, cursor: 'pointer', transition: 'all 0.15s', whiteSpace: 'nowrap' });
+const statStyle = { padding: '8px 14px', borderRadius: 10, background: 'rgba(255,255,255,0.07)', color: '#c4d4b8', fontSize: 15, fontWeight: 600, border: '1px solid rgba(255,255,255,0.08)' };
+const labelStyle = { color: '#c4d4b8', fontSize: 15, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 1 };
+const menuBtn = (active) => ({ flex: 1, padding: '14px 10px', borderRadius: 14, border: active ? '2px solid #6aad6a' : '2px solid rgba(255,255,255,0.1)', background: active ? 'rgba(106,173,106,0.15)' : 'rgba(255,255,255,0.04)', color: active ? '#a8e6a8' : '#8a9a82', fontSize: 16, fontWeight: 600, cursor: 'pointer', transition: 'all 0.2s' });
