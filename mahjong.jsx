@@ -37,6 +37,9 @@ const translations = {
     noMovesLeft: 'No Moves Left',
     shuffle: 'Shuffle',
     language: 'Language',
+    scattered: 'Scattered',
+    scatteredDesc: 'Tiles are scattered in messy piles across the board. Many are buried \u2014 you must dig them out. Same tray rules, but more tiles, more chaos, and fewer second chances. Only for the brave!',
+    scatteredHint: 'Dig through the chaos \u2014 tiles are buried in scattered piles!',
   },
   cs: {
     title: 'Mahjong Solitaire',
@@ -73,6 +76,9 @@ const translations = {
     noMovesLeft: 'Žádné tahy',
     shuffle: 'Zamíchat',
     language: 'Jazyk',
+    scattered: 'Rozházené',
+    scatteredDesc: 'Kameny jsou rozházené v chaotických hromadách po celé ploše. Mnoho z nich je pohřbeno \u2014 musíte je odkrýt. Stejná pravidla zásobníku, ale více kamenů, větší chaos a méně šancí na opravu. Jen pro odvážné!',
+    scatteredHint: 'Prokopejte se chaosem \u2014 kameny jsou pohřbené v hromadách!',
   },
 };
 
@@ -107,6 +113,85 @@ function getSymbolCount(level) {
   if (level <= 18) return 16;
   if (level <= 24) return 20;
   return 24;
+}
+
+function getScatteredConfig(level) {
+  if (level <= 3)  return { areaW: 7,  areaH: 5,  maxZ: 3, target: 42 };
+  if (level <= 6)  return { areaW: 8,  areaH: 6,  maxZ: 3, target: 54 };
+  if (level <= 9)  return { areaW: 9,  areaH: 6,  maxZ: 4, target: 66 };
+  if (level <= 12) return { areaW: 10, areaH: 7,  maxZ: 4, target: 78 };
+  if (level <= 15) return { areaW: 10, areaH: 8,  maxZ: 5, target: 90 };
+  if (level <= 18) return { areaW: 11, areaH: 8,  maxZ: 5, target: 102 };
+  if (level <= 21) return { areaW: 12, areaH: 9,  maxZ: 5, target: 114 };
+  if (level <= 24) return { areaW: 12, areaH: 9,  maxZ: 6, target: 126 };
+  if (level <= 27) return { areaW: 13, areaH: 10, maxZ: 6, target: 141 };
+  return                   { areaW: 14, areaH: 10, maxZ: 6, target: 156 };
+}
+
+function getScatteredSymbolCount(level) {
+  if (level <= 3) return 10;
+  if (level <= 6) return 14;
+  if (level <= 9) return 16;
+  if (level <= 12) return 18;
+  if (level <= 18) return 22;
+  if (level <= 24) return 26;
+  return 30;
+}
+
+function generateScatteredLayout(level) {
+  const { areaW, areaH, maxZ, target } = getScatteredConfig(level);
+  const positions = [];
+  let id = 0;
+  const taken = new Set();
+  const snap = v => Math.round(v * 2) / 2;
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+  function place(col, row, z) {
+    col = snap(clamp(col, 0, areaW));
+    row = snap(clamp(row, 0, areaH));
+    const k = col + ',' + row + ',' + z;
+    if (taken.has(k)) return false;
+    taken.add(k);
+    positions.push({ col, row, z, id: id++, angle: (Math.random() - 0.5) * 8 });
+    return true;
+  }
+
+  // Spread cluster centers across the area with good spacing
+  const nClusters = Math.min(10, 4 + Math.floor(level / 3));
+  const centers = [];
+  for (let i = 0; i < nClusters; i++) {
+    let best, bestD = -1;
+    for (let a = 0; a < 30; a++) {
+      const cx = 1 + Math.random() * (areaW - 2);
+      const cy = 1 + Math.random() * (areaH - 2);
+      const d = centers.length ? Math.min(...centers.map(c => Math.hypot(c[0] - cx, c[1] - cy))) : 999;
+      if (d > bestD) { bestD = d; best = [cx, cy]; }
+    }
+    centers.push(best);
+  }
+
+  // Build piles at each cluster, bottom-up, shrinking per layer
+  for (const [cx, cy] of centers) {
+    const depth = 2 + Math.floor(Math.random() * (maxZ - 1));
+    for (let z = 0; z < depth; z++) {
+      const n = Math.max(1, Math.floor((4 - z * 0.8) + Math.random() * 2));
+      const spread = Math.max(0.5, 2.5 - z * 0.4);
+      for (let i = 0; i < n; i++) {
+        place(cx + (Math.random() - 0.5) * spread * 2, cy + (Math.random() - 0.5) * spread * 1.5, z);
+      }
+    }
+  }
+
+  // Fill remaining with scattered tiles, weighted toward lower layers
+  let safety = 0;
+  while (positions.length < target && safety < 500) {
+    safety++;
+    const z = Math.floor(Math.pow(Math.random(), 2) * maxZ);
+    place(Math.random() * areaW, Math.random() * areaH, z);
+  }
+
+  while (positions.length % 3 !== 0) positions.pop();
+  return positions;
 }
 
 function generateLevelLayout(level) {
@@ -150,9 +235,9 @@ function isTileFree(tile, activeTiles) {
   );
 }
 
-function assignSymbols(layout, level) {
+function assignSymbols(layout, level, overrideSymCount) {
   const numGroups = layout.length / 3;
-  const symCount = Math.min(getSymbolCount(level), ALL_SYMBOLS.length);
+  const symCount = Math.min(overrideSymCount || getSymbolCount(level), ALL_SYMBOLS.length);
   const symbols = shuffle([...ALL_SYMBOLS]).slice(0, symCount);
   const assignments = [];
   for (let g = 0; g < numGroups; g++) {
@@ -208,7 +293,8 @@ export default function MahjongTrayMatch() {
   }, []);
 
   const matchSize = mode === 'pairs' ? 2 : 3;
-  const isTrayMode = mode === 'tray';
+  const isScattered = mode === 'scattered';
+  const isTrayMode = mode === 'tray' || isScattered;
 
   useEffect(() => {
     if (running) { timerRef.current = setInterval(() => setTimer(t => t + 1), 1000); }
@@ -219,14 +305,15 @@ export default function MahjongTrayMatch() {
 
   const startGame = useCallback((lvl) => {
     const l = lvl || level;
-    const layout = generateLevelLayout(l);
-    const t = assignSymbols(layout, l);
+    const scattered = mode === 'scattered';
+    const layout = scattered ? generateScatteredLayout(l) : generateLevelLayout(l);
+    const t = assignSymbols(layout, l, scattered ? getScatteredSymbolCount(l) : undefined);
     setTiles(t); setTray([]); setTrayRemoving(new Set()); setMatched(new Set());
     setSelected([]); setScore(0); setMoves(0); setGameWon(false); setGameOver(false);
     setGameStuck(false); setHintIds(new Set()); setShakeIds(new Set());
     setRemoving(new Set()); setTimer(0); setRunning(true); setScreen('game');
-    setUndoStack([]); setHintsLeft(3); setUndosLeft(3); setShufflesLeft(1); setLevel(l);
-  }, [level]);
+    setUndoStack([]); setHintsLeft(scattered ? 1 : 3); setUndosLeft(scattered ? 2 : 3); setShufflesLeft(1); setLevel(l);
+  }, [level, mode]);
 
   const activeTiles = useMemo(() => tiles.filter(t => !matched.has(t.id)), [tiles, matched]);
 
@@ -403,8 +490,8 @@ export default function MahjongTrayMatch() {
           <LangSelector />
           <div style={{ marginBottom: 24 }}>
             <label style={labelStyle}>{t('gameMode')}</label>
-            <div style={{ display: 'flex', gap: 10, marginTop: 10 }}>
-              {[['tray', t('trayMatch')], ['pairs', t('pairs')], ['triplets', t('triplets')]].map(([v, l]) => (
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 10 }}>
+              {[['tray', t('trayMatch')], ['scattered', t('scattered')], ['pairs', t('pairs')], ['triplets', t('triplets')]].map(([v, l]) => (
                 <button key={v} onClick={() => setMode(v)} style={menuBtn(mode === v)}>{l}</button>
               ))}
             </div>
@@ -412,8 +499,9 @@ export default function MahjongTrayMatch() {
           <div style={{ background: 'rgba(255,255,255,0.04)', borderRadius: 14, padding: '14px 18px', marginBottom: 28, border: '1px solid rgba(255,255,255,0.06)' }}>
             <p style={{ color: '#c4d4b8', fontSize: 15, margin: 0, lineHeight: 1.7 }}>
               {mode === 'tray' ? t('trayDesc')
-                : mode === 'pairs' ? t('pairsDesc')
-                  : t('tripletsDesc')}
+                : mode === 'scattered' ? t('scatteredDesc')
+                  : mode === 'pairs' ? t('pairsDesc')
+                    : t('tripletsDesc')}
             </p>
           </div>
           <button onClick={() => setScreen('levels')} style={{
@@ -434,13 +522,13 @@ export default function MahjongTrayMatch() {
           <button onClick={() => setScreen('menu')} style={{ ...btnStyle('#5a4a3a'), position: 'absolute', top: 18, left: 18 }}>← {t('back')}</button>
           <h2 style={{ color: '#f0e6d2', fontSize: 26, margin: '0 0 6px' }}>{t('selectLevel')}</h2>
           <p style={{ color: '#8aaa82', fontSize: 15, margin: '0 0 24px' }}>
-            {mode === 'tray' ? t('trayMatch') : mode === 'pairs' ? t('pairs') : t('triplets')}
+            {mode === 'tray' ? t('trayMatch') : mode === 'scattered' ? t('scattered') : mode === 'pairs' ? t('pairs') : t('triplets')}
           </p>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 10, maxWidth: 420, margin: '0 auto' }}>
             {Array.from({ length: 30 }).map((_, i) => {
               const lvl = i + 1;
               const unlocked = lvl <= maxLevel;
-              const cfg = getLevelConfig(lvl);
+              const cfg = mode === 'scattered' ? getScatteredConfig(lvl) : getLevelConfig(lvl);
               return (
                 <button key={lvl} onClick={() => unlocked && startGame(lvl)} disabled={!unlocked}
                   style={{
@@ -453,7 +541,7 @@ export default function MahjongTrayMatch() {
                     minHeight: 56,
                   }}>
                   {unlocked ? lvl : '🔒'}
-                  {unlocked && <span style={{ fontSize: 10, color: '#6a8a62', marginTop: 3 }}>{cfg.targetTiles}</span>}
+                  {unlocked && <span style={{ fontSize: 10, color: '#6a8a62', marginTop: 3 }}>{cfg.targetTiles || cfg.target}</span>}
                 </button>
               );
             })}
@@ -492,8 +580,9 @@ export default function MahjongTrayMatch() {
       </div>
 
       <div style={{ color: '#8aaa82', fontSize: 14, marginBottom: 8, textAlign: 'center' }}>
-        {isTrayMode ? t('hiddenTilesHint')
-          : mode === 'pairs' ? t('matchTwo') : t('matchThree')}
+        {isScattered ? t('scatteredHint')
+          : isTrayMode ? t('hiddenTilesHint')
+            : mode === 'pairs' ? t('matchTwo') : t('matchThree')}
         {!isTrayMode && selected.length > 0 && <span style={{ color: '#c4d488', marginLeft: 12 }}>{t('selected')}: {selected.length}/{matchSize}</span>}
       </div>
 
@@ -516,7 +605,7 @@ export default function MahjongTrayMatch() {
               zIndex: tile.z * 100 + tile.row * 2 + (isSelected ? 50 : 0),
               cursor: isVisible ? 'pointer' : 'default',
               transition: 'transform 0.2s, opacity 0.3s',
-              transform: isRemoving ? 'scale(0.5)' : isSelected ? 'scale(1.08)' : 'scale(1)',
+              transform: `${isRemoving ? 'scale(0.5)' : isSelected ? 'scale(1.08)' : 'scale(1)'} rotate(${tile.angle || 0}deg)`,
               opacity: isRemoving ? 0 : 1,
               animation: isShaking ? 'shake 0.3s ease-in-out' : 'none',
             }}>
