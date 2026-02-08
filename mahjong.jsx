@@ -1,0 +1,534 @@
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+
+const ALL_SYMBOLS = [
+  '🌸','🌺','🌻','🌷','🌹','🍀','🍁','🌿','🎋','🌴',
+  '🐉','🐦','🦋','🐢','🐟','🦊','🐼','🐨',
+  '⭐','🌙','☀️','🌈','❤️','♠️','♦️','♣️',
+  '🍎','🍊','🍋','🍇','🍒','🍓','💎','🔔','🏮','🎵',
+  '🧊','🔥','🌊','🍄','🪻','🦜','🐙','🎲',
+];
+
+const TRAY_MAX = 7;
+
+function getLevelConfig(level) {
+  if (level <= 3) return { cols: 4, rows: 4, layers: 2, targetTiles: 30 };
+  if (level <= 6) return { cols: 5, rows: 4, layers: 2, targetTiles: 36 };
+  if (level <= 9) return { cols: 5, rows: 5, layers: 3, targetTiles: 45 };
+  if (level <= 12) return { cols: 6, rows: 5, layers: 3, targetTiles: 54 };
+  if (level <= 15) return { cols: 6, rows: 5, layers: 4, targetTiles: 63 };
+  if (level <= 18) return { cols: 7, rows: 5, layers: 4, targetTiles: 72 };
+  if (level <= 21) return { cols: 7, rows: 6, layers: 4, targetTiles: 84 };
+  if (level <= 24) return { cols: 7, rows: 6, layers: 5, targetTiles: 96 };
+  if (level <= 27) return { cols: 8, rows: 6, layers: 5, targetTiles: 108 };
+  return { cols: 8, rows: 7, layers: 5, targetTiles: 120 };
+}
+
+function getSymbolCount(level) {
+  if (level <= 3) return 8;
+  if (level <= 6) return 10;
+  if (level <= 9) return 12;
+  if (level <= 12) return 14;
+  if (level <= 18) return 16;
+  if (level <= 24) return 20;
+  return 24;
+}
+
+function generateLevelLayout(level) {
+  const config = getLevelConfig(level);
+  const { cols, rows, layers } = config;
+  const positions = [];
+  let id = 0;
+  for (let z = 0; z < layers; z++) {
+    const oC = z;
+    const oR = z;
+    const lC = Math.max(2, cols - z * 2);
+    const lR = Math.max(2, rows - z * 2);
+    for (let r = 0; r < lR; r++) {
+      for (let c = 0; c < lC; c++) {
+        positions.push({ col: oC + c, row: oR + r, z, id: id++ });
+      }
+    }
+  }
+  while (positions.length % 3 !== 0) positions.pop();
+  const target = config.targetTiles;
+  while (positions.length > target && positions.length - 3 >= 6) {
+    positions.pop(); positions.pop(); positions.pop();
+  }
+  while (positions.length % 3 !== 0) positions.pop();
+  return positions;
+}
+
+function shuffle(arr) {
+  const a = [...arr];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+function isTileFree(tile, activeTiles) {
+  return !activeTiles.some(t =>
+    t.id !== tile.id && t.z === tile.z + 1 &&
+    Math.abs(t.col - tile.col) < 1 && Math.abs(t.row - tile.row) < 1
+  );
+}
+
+function assignSymbols(layout, level) {
+  const numGroups = layout.length / 3;
+  const symCount = Math.min(getSymbolCount(level), ALL_SYMBOLS.length);
+  const symbols = shuffle([...ALL_SYMBOLS]).slice(0, symCount);
+  const assignments = [];
+  for (let g = 0; g < numGroups; g++) {
+    const sym = symbols[g % symbols.length];
+    assignments.push(sym, sym, sym);
+  }
+  const shuffled = shuffle(assignments);
+  return layout.map((pos, i) => ({ ...pos, symbol: shuffled[i], symbolKey: shuffled[i] }));
+}
+
+const TILE_W = 52, TILE_H = 60, GAP = 4, Z_OX = 3, Z_OY = 3, EDGE = 4;
+
+export default function MahjongTrayMatch() {
+  const [screen, setScreen] = useState('menu');
+  const [mode, setMode] = useState('tray');
+  const [level, setLevel] = useState(1);
+  const [maxLevel, setMaxLevel] = useState(1);
+  const [tiles, setTiles] = useState([]);
+  const [tray, setTray] = useState([]);
+  const [trayRemoving, setTrayRemoving] = useState(new Set());
+  const [matched, setMatched] = useState(new Set());
+  const [selected, setSelected] = useState([]);
+  const [score, setScore] = useState(0);
+  const [moves, setMoves] = useState(0);
+  const [gameWon, setGameWon] = useState(false);
+  const [gameOver, setGameOver] = useState(false);
+  const [gameStuck, setGameStuck] = useState(false);
+  const [hintIds, setHintIds] = useState(new Set());
+  const [shakeIds, setShakeIds] = useState(new Set());
+  const [removing, setRemoving] = useState(new Set());
+  const [timer, setTimer] = useState(0);
+  const [running, setRunning] = useState(false);
+  const [undoStack, setUndoStack] = useState([]);
+  const [hintsLeft, setHintsLeft] = useState(3);
+  const [undosLeft, setUndosLeft] = useState(3);
+  const [shufflesLeft, setShufflesLeft] = useState(1);
+  const timerRef = useRef(null);
+
+  const matchSize = mode === 'pairs' ? 2 : 3;
+  const isTrayMode = mode === 'tray';
+
+  useEffect(() => {
+    if (running) { timerRef.current = setInterval(() => setTimer(t => t + 1), 1000); }
+    return () => clearInterval(timerRef.current);
+  }, [running]);
+
+  const formatTime = (s) => `${Math.floor(s / 60)}:${(s % 60).toString().padStart(2, '0')}`;
+
+  const startGame = useCallback((lvl) => {
+    const l = lvl || level;
+    const layout = generateLevelLayout(l);
+    const t = assignSymbols(layout, l);
+    setTiles(t); setTray([]); setTrayRemoving(new Set()); setMatched(new Set());
+    setSelected([]); setScore(0); setMoves(0); setGameWon(false); setGameOver(false);
+    setGameStuck(false); setHintIds(new Set()); setShakeIds(new Set());
+    setRemoving(new Set()); setTimer(0); setRunning(true); setScreen('game');
+    setUndoStack([]); setHintsLeft(3); setUndosLeft(3); setShufflesLeft(1); setLevel(l);
+  }, [level]);
+
+  const activeTiles = useMemo(() => tiles.filter(t => !matched.has(t.id)), [tiles, matched]);
+
+  const visibleIds = useMemo(() => {
+    const vis = new Set();
+    activeTiles.forEach(t => { if (isTileFree(t, activeTiles)) vis.add(t.id); });
+    return vis;
+  }, [activeTiles]);
+
+  useEffect(() => {
+    if (!isTrayMode && activeTiles.length > 0 && !gameWon && !gameStuck) {
+      const free = activeTiles.filter(t => visibleIds.has(t.id));
+      const byS = {};
+      free.forEach(t => { if (!byS[t.symbolKey]) byS[t.symbolKey] = []; byS[t.symbolKey].push(t); });
+      if (!Object.values(byS).some(g => g.length >= matchSize)) {
+        setGameStuck(true); setRunning(false);
+      }
+    }
+  }, [activeTiles, visibleIds, matchSize, gameWon, gameStuck, isTrayMode]);
+
+  const handleClassicClick = useCallback((tile) => {
+    if (gameWon || gameStuck || matched.has(tile.id) || removing.has(tile.id)) return;
+    if (!visibleIds.has(tile.id)) {
+      setShakeIds(new Set([tile.id])); setTimeout(() => setShakeIds(new Set()), 400); return;
+    }
+    setHintIds(new Set());
+    setSelected(prev => {
+      if (prev.includes(tile.id)) return prev.filter(id => id !== tile.id);
+      const ns = [...prev, tile.id];
+      if (ns.length === matchSize) {
+        const st = ns.map(id => tiles.find(t => t.id === id));
+        if (st.every(t => t.symbolKey === st[0].symbolKey)) {
+          setRemoving(new Set(ns));
+          setTimeout(() => {
+            setMatched(p => { const n = new Set(p); ns.forEach(id => n.add(id)); return n; });
+            setRemoving(new Set()); setScore(s => s + matchSize * 10); setMoves(m => m + 1);
+            if (activeTiles.length - matchSize === 0) {
+              setGameWon(true); setRunning(false); setMaxLevel(ml => Math.max(ml, level + 1));
+            }
+          }, 350);
+          return [];
+        } else {
+          setShakeIds(new Set(ns)); setTimeout(() => setShakeIds(new Set()), 400); return [];
+        }
+      }
+      return ns;
+    });
+  }, [tiles, activeTiles, matchSize, matched, removing, visibleIds, gameWon, gameStuck, level]);
+
+  const handleTrayClick = useCallback((tile) => {
+    if (gameWon || gameOver || matched.has(tile.id)) return;
+    if (!visibleIds.has(tile.id)) {
+      setShakeIds(new Set([tile.id])); setTimeout(() => setShakeIds(new Set()), 400); return;
+    }
+    setHintIds(new Set());
+    setUndoStack(prev => [...prev, { tray: [...tray], matchedIds: [...matched], score, moves }]);
+    const nm = new Set(matched); nm.add(tile.id); setMatched(nm);
+    const ins = { ...tile, trayId: Date.now() + Math.random() };
+    let nt = [...tray];
+    const si = nt.findIndex(t => t.symbolKey === tile.symbolKey);
+    if (si !== -1) {
+      let ls = si;
+      while (ls + 1 < nt.length && nt[ls + 1].symbolKey === tile.symbolKey) ls++;
+      nt.splice(ls + 1, 0, ins);
+    } else { nt.push(ins); }
+    const sc = {};
+    nt.forEach(t => { if (!sc[t.symbolKey]) sc[t.symbolKey] = []; sc[t.symbolKey].push(t.trayId); });
+    let mtIds = new Set();
+    for (const s in sc) { if (sc[s].length >= 3) sc[s].slice(0, 3).forEach(id => mtIds.add(id)); }
+    setTray(nt); setMoves(m => m + 1);
+    if (mtIds.size > 0) {
+      setTrayRemoving(mtIds);
+      setTimeout(() => {
+        setTray(c => c.filter(t => !mtIds.has(t.trayId)));
+        setTrayRemoving(new Set()); setScore(s => s + 30);
+      }, 400);
+    } else if (nt.length >= TRAY_MAX) {
+      setTimeout(() => { setGameOver(true); setRunning(false); }, 300);
+    }
+  }, [tiles, tray, matched, visibleIds, gameWon, gameOver, score, moves]);
+
+  useEffect(() => {
+    if (isTrayMode && !gameWon && !gameOver && tiles.length > 0) {
+      if (tiles.filter(t => !matched.has(t.id)).length === 0 && tray.length === 0) {
+        setGameWon(true); setRunning(false); setMaxLevel(ml => Math.max(ml, level + 1));
+      }
+    }
+  }, [isTrayMode, matched, tray, tiles, gameWon, gameOver, level]);
+
+  const handleClick = isTrayMode ? handleTrayClick : handleClassicClick;
+
+  const handleUndo = useCallback(() => {
+    if (!undoStack.length || undosLeft <= 0) return;
+    const p = undoStack[undoStack.length - 1];
+    setTray(p.tray); setMatched(new Set(p.matchedIds)); setScore(p.score); setMoves(p.moves);
+    setGameOver(false); setRunning(true); setUndoStack(s => s.slice(0, -1)); setUndosLeft(u => u - 1);
+  }, [undoStack, undosLeft]);
+
+  const showHint = useCallback(() => {
+    if (hintsLeft <= 0) return;
+    setHintsLeft(h => h - 1);
+    if (isTrayMode) {
+      const free = activeTiles.filter(t => visibleIds.has(t.id));
+      const ts = {}; tray.forEach(t => { ts[t.symbolKey] = (ts[t.symbolKey] || 0) + 1; });
+      let ht = free.find(t => ts[t.symbolKey] >= 2) || free.find(t => ts[t.symbolKey] >= 1) || free[0];
+      if (ht) setHintIds(new Set([ht.id]));
+    } else {
+      const free = activeTiles.filter(t => visibleIds.has(t.id));
+      const byS = {};
+      free.forEach(t => { if (!byS[t.symbolKey]) byS[t.symbolKey] = []; byS[t.symbolKey].push(t); });
+      for (const s in byS) {
+        if (byS[s].length >= matchSize) {
+          setHintIds(new Set(byS[s].slice(0, matchSize).map(t => t.id))); break;
+        }
+      }
+    }
+    setTimeout(() => setHintIds(new Set()), 2500);
+  }, [activeTiles, visibleIds, matchSize, isTrayMode, tray, hintsLeft]);
+
+  const doShuffle = useCallback(() => {
+    if (shufflesLeft <= 0) return;
+    setShufflesLeft(s => s - 1);
+    const ids = activeTiles.map(t => t.id);
+    const syms = shuffle(activeTiles.map(t => ({ s: t.symbol, k: t.symbolKey })));
+    setTiles(prev => {
+      const next = [...prev];
+      ids.forEach((aid, i) => {
+        const idx = next.findIndex(t => t.id === aid);
+        if (idx !== -1) next[idx] = { ...next[idx], symbol: syms[i].s, symbolKey: syms[i].k };
+      });
+      return next;
+    });
+    setScore(s => Math.max(0, s - 30)); setGameStuck(false); setRunning(true);
+  }, [activeTiles, shufflesLeft]);
+
+  const boardBounds = useMemo(() => {
+    if (!tiles.length) return { width: 400, height: 300 };
+    let mC = 0, mR = 0, mZ = 0;
+    tiles.forEach(t => { if (t.col > mC) mC = t.col; if (t.row > mR) mR = t.row; if (t.z > mZ) mZ = t.z; });
+    return {
+      width: (mC + 1) * (TILE_W + GAP) + mZ * Z_OX + EDGE + 20,
+      height: (mR + 1) * (TILE_H + GAP) + EDGE + 20,
+    };
+  }, [tiles]);
+
+  const sortedTiles = useMemo(() => [...tiles].sort((a, b) => a.z - b.z || a.row - b.row || a.col - b.col), [tiles]);
+
+  // ═══ MENU ═══
+  if (screen === 'menu') {
+    return (
+      <div style={fullScreen}>
+        <div style={cardStyle}>
+          <div style={{ fontSize: 52, marginBottom: 8 }}>🀄</div>
+          <h1 style={{ color: '#f0e6d2', fontSize: 30, fontWeight: 700, margin: '0 0 4px' }}>Mahjong Solitaire</h1>
+          <p style={{ color: '#a8c4a0', fontSize: 14, margin: '0 0 28px' }}>Ad-free tile matching</p>
+          <div style={{ marginBottom: 20 }}>
+            <label style={labelStyle}>Game Mode</label>
+            <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
+              {[['tray', '🗃️ Tray Match'], ['pairs', '👫 Pairs'], ['triplets', '👪 Triplets']].map(([v, l]) => (
+                <button key={v} onClick={() => setMode(v)} style={menuBtn(mode === v)}>{l}</button>
+              ))}
+            </div>
+          </div>
+          <div style={{ background: 'rgba(255,255,255,0.04)', borderRadius: 12, padding: '12px 16px', marginBottom: 24, border: '1px solid rgba(255,255,255,0.06)' }}>
+            <p style={{ color: '#c4d4b8', fontSize: 13, margin: 0, lineHeight: 1.6 }}>
+              {mode === 'tray'
+                ? '🗃️ Tap tiles into the drawer (7 slots). 3 matching tiles vanish! But tiles underneath are hidden — you must uncover them first. Don\'t let the drawer overflow!'
+                : mode === 'pairs'
+                  ? '👫 Match pairs of identical uncovered tiles to clear the board.'
+                  : '👪 Match triplets of identical uncovered tiles. Hidden layers add risk!'}
+            </p>
+          </div>
+          <button onClick={() => setScreen('levels')} style={{
+            width: '100%', padding: '16px', borderRadius: 14, border: 'none',
+            background: 'linear-gradient(135deg, #4a9a4a, #2d7a2d)', color: '#fff',
+            fontSize: 20, fontWeight: 700, cursor: 'pointer', boxShadow: '0 4px 16px rgba(45,122,45,0.4)',
+          }}>▶ Choose Level</button>
+        </div>
+      </div>
+    );
+  }
+
+  // ═══ LEVELS ═══
+  if (screen === 'levels') {
+    return (
+      <div style={fullScreen}>
+        <div style={{ ...cardStyle, maxWidth: 520, padding: '36px 32px' }}>
+          <button onClick={() => setScreen('menu')} style={{ ...btnStyle('#5a4a3a'), position: 'absolute', top: 16, left: 16 }}>← Back</button>
+          <h2 style={{ color: '#f0e6d2', fontSize: 24, margin: '0 0 4px' }}>Select Level</h2>
+          <p style={{ color: '#8aaa82', fontSize: 13, margin: '0 0 24px' }}>
+            {mode === 'tray' ? '🗃️ Tray Match' : mode === 'pairs' ? '👫 Pairs' : '👪 Triplets'}
+          </p>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: 8, maxWidth: 400, margin: '0 auto' }}>
+            {Array.from({ length: 30 }).map((_, i) => {
+              const lvl = i + 1;
+              const unlocked = lvl <= maxLevel;
+              const cfg = getLevelConfig(lvl);
+              return (
+                <button key={lvl} onClick={() => unlocked && startGame(lvl)} disabled={!unlocked}
+                  style={{
+                    width: '100%', aspectRatio: '1', borderRadius: 12,
+                    border: unlocked ? '2px solid rgba(106,173,106,0.4)' : '2px solid rgba(255,255,255,0.06)',
+                    background: unlocked ? 'rgba(106,173,106,0.15)' : 'rgba(255,255,255,0.03)',
+                    color: unlocked ? '#a8e6a8' : '#4a5a44', fontSize: 18, fontWeight: 700,
+                    cursor: unlocked ? 'pointer' : 'default',
+                    display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
+                  }}>
+                  {unlocked ? lvl : '🔒'}
+                  {unlocked && <span style={{ fontSize: 9, color: '#6a8a62', marginTop: 2 }}>{cfg.targetTiles}</span>}
+                </button>
+              );
+            })}
+          </div>
+          <button onClick={() => setMaxLevel(30)} style={{ ...btnStyle('transparent'), marginTop: 16, fontSize: 11, color: '#4a5a44', border: 'none' }}>unlock all</button>
+        </div>
+      </div>
+    );
+  }
+
+  // ═══ GAME ═══
+  return (
+    <div style={{
+      minHeight: '100vh', background: 'linear-gradient(135deg, #0d3320 0%, #1a5c2a 50%, #0d3320 100%)',
+      fontFamily: "'Segoe UI', system-ui, -apple-system, sans-serif",
+      display: 'flex', flexDirection: 'column', alignItems: 'center', padding: '10px 8px',
+    }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', flexWrap: 'wrap', gap: 6, marginBottom: 6, width: '100%', maxWidth: 750 }}>
+        <button onClick={() => { setRunning(false); setScreen('levels'); }} style={btnStyle('#5a4a3a')}>← Levels</button>
+        <div style={statStyle}>Lv.{level}</div>
+        <div style={statStyle}>🏆 {score}</div>
+        <div style={statStyle}>⏱ {formatTime(timer)}</div>
+        <div style={statStyle}>🀄 {activeTiles.length}</div>
+        <button onClick={showHint} disabled={hintsLeft <= 0} style={{ ...btnStyle(hintsLeft > 0 ? '#2a5a7a' : '#3a3a3a'), opacity: hintsLeft > 0 ? 1 : 0.4 }}>💡{hintsLeft}</button>
+        {isTrayMode ? (
+          <>
+            <button onClick={handleUndo} disabled={undosLeft <= 0 || !undoStack.length}
+              style={{ ...btnStyle(undosLeft > 0 && undoStack.length ? '#7a5a2a' : '#3a3a3a'), opacity: undosLeft > 0 && undoStack.length ? 1 : 0.4 }}>↩{undosLeft}</button>
+            <button onClick={doShuffle} disabled={shufflesLeft <= 0}
+              style={{ ...btnStyle(shufflesLeft > 0 ? '#6a4a6a' : '#3a3a3a'), opacity: shufflesLeft > 0 ? 1 : 0.4 }}>🔀{shufflesLeft}</button>
+          </>
+        ) : (
+          <button onClick={doShuffle} style={btnStyle('#7a5a2a')}>🔀</button>
+        )}
+        <button onClick={() => startGame(level)} style={btnStyle('#2d7a2d')}>🔄</button>
+      </div>
+
+      <div style={{ color: '#8aaa82', fontSize: 12, marginBottom: 6, textAlign: 'center' }}>
+        {isTrayMode ? 'Hidden tiles 🀄 are revealed as you clear what\'s on top'
+          : mode === 'pairs' ? 'Match 2 identical uncovered tiles' : 'Match 3 identical uncovered tiles'}
+        {!isTrayMode && selected.length > 0 && <span style={{ color: '#c4d488', marginLeft: 12 }}>Selected: {selected.length}/{matchSize}</span>}
+      </div>
+
+      {/* Board */}
+      <div style={{ position: 'relative', width: boardBounds.width, height: boardBounds.height, margin: '0 auto', userSelect: 'none', flexShrink: 0 }}>
+        {sortedTiles.map(tile => {
+          const isMatched = matched.has(tile.id);
+          const isRemoving = removing.has(tile.id);
+          if (isMatched && !isRemoving) return null;
+          const isVisible = visibleIds.has(tile.id);
+          const isSelected = selected.includes(tile.id);
+          const isHinted = hintIds.has(tile.id);
+          const isShaking = shakeIds.has(tile.id);
+          const left = tile.col * (TILE_W + GAP) + tile.z * Z_OX;
+          const top = tile.row * (TILE_H + GAP) - tile.z * Z_OY;
+          const hidden = !isVisible;
+          return (
+            <div key={tile.id} onClick={() => !hidden && handleClick(tile)} style={{
+              position: 'absolute', left, top, width: TILE_W, height: TILE_H,
+              zIndex: tile.z * 100 + tile.row * 2 + (isSelected ? 50 : 0),
+              cursor: isVisible ? 'pointer' : 'default',
+              transition: 'transform 0.2s, opacity 0.3s',
+              transform: isRemoving ? 'scale(0.5)' : isSelected ? 'scale(1.08)' : 'scale(1)',
+              opacity: isRemoving ? 0 : 1,
+              animation: isShaking ? 'shake 0.3s ease-in-out' : 'none',
+            }}>
+              <div style={{
+                position: 'absolute', left: EDGE, top: EDGE, width: TILE_W, height: TILE_H,
+                borderRadius: 8, background: hidden ? '#3a5a32' : '#8a7a5a',
+              }} />
+              <div style={{
+                position: 'absolute', left: 0, top: 0, width: TILE_W, height: TILE_H, borderRadius: 8,
+                background: hidden ? 'linear-gradient(135deg, #3a6a3a, #2a5a2a)'
+                  : isSelected ? '#fff8e0' : isHinted ? '#e0f0ff' : '#f5f0e1',
+                border: hidden ? '2px solid #4a7a4a'
+                  : isSelected ? '3px solid #d4a020' : isHinted ? '3px solid #4a90d9' : '2px solid #c4b898',
+                boxShadow: isSelected ? '0 0 12px rgba(212,160,32,0.6)' : isHinted ? '0 0 12px rgba(74,144,217,0.5)' : 'none',
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                fontSize: hidden ? 18 : 26, lineHeight: 1, transition: 'all 0.2s',
+              }}>
+                {hidden ? '🀄' : tile.symbol}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Tray */}
+      {isTrayMode && (
+        <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+          <div style={{ color: '#5a7a52', fontSize: 11, fontWeight: 600, marginBottom: 5, textTransform: 'uppercase', letterSpacing: 1.5 }}>Drawer</div>
+          <div style={{
+            display: 'flex', gap: 4, padding: '8px 14px',
+            background: 'rgba(0,0,0,0.4)', borderRadius: 16,
+            border: `2px solid ${tray.length >= TRAY_MAX - 1 ? 'rgba(220,80,60,0.5)' : 'rgba(255,255,255,0.1)'}`,
+            minWidth: (TILE_W + 8) * TRAY_MAX + 24,
+            justifyContent: 'center', alignItems: 'center',
+            boxShadow: 'inset 0 4px 12px rgba(0,0,0,0.3), 0 4px 16px rgba(0,0,0,0.3)',
+            transition: 'border-color 0.3s',
+          }}>
+            {Array.from({ length: TRAY_MAX }).map((_, i) => {
+              const tt = tray[i];
+              const isRm = tt && trayRemoving.has(tt.trayId);
+              return (
+                <div key={i} style={{
+                  width: TILE_W + 2, height: TILE_H + 2, borderRadius: 10,
+                  border: tt ? 'none' : '2px dashed rgba(255,255,255,0.1)',
+                  background: tt ? 'transparent' : 'rgba(255,255,255,0.02)',
+                  display: 'flex', alignItems: 'center', justifyContent: 'center',
+                }}>
+                  {tt && (
+                    <div style={{
+                      width: TILE_W, height: TILE_H, borderRadius: 8,
+                      background: isRm ? '#90d890' : '#f5f0e1',
+                      border: isRm ? '2px solid #4a9a4a' : '2px solid #c4b898',
+                      display: 'flex', alignItems: 'center', justifyContent: 'center',
+                      fontSize: 26, lineHeight: 1, transition: 'all 0.35s',
+                      transform: isRm ? 'scale(0) rotate(20deg)' : 'scale(1)',
+                      opacity: isRm ? 0 : 1,
+                      boxShadow: isRm ? '0 0 20px rgba(74,154,74,0.6)' : '0 2px 6px rgba(0,0,0,0.2)',
+                    }}>{tt.symbol}</div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          <div style={{ color: tray.length >= TRAY_MAX - 1 ? '#e8a080' : '#5a7a52', fontSize: 11, marginTop: 5, fontWeight: 600 }}>
+            {tray.length >= TRAY_MAX - 1 && tray.length < TRAY_MAX ? '⚠️ One slot left!' : `${TRAY_MAX - tray.length} of ${TRAY_MAX} slots free`}
+          </div>
+        </div>
+      )}
+
+      {/* ═══ OVERLAYS ═══ */}
+      {gameWon && (
+        <Overlay>
+          <div style={{ fontSize: 52, marginBottom: 8 }}>⭐</div>
+          <h2 style={{ color: '#f0e6d2', fontSize: 26, margin: '0 0 4px' }}>Level {level} Complete!</h2>
+          <p style={{ color: '#a8c4a0', fontSize: 15, margin: '0 0 6px' }}>Score: {score} • {formatTime(timer)}</p>
+          <p style={{ color: '#8aaa82', fontSize: 13, margin: '0 0 20px' }}>{moves} moves</p>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
+            {level < 30 && <button onClick={() => startGame(level + 1)} style={{ ...btnStyle('#2d7a2d'), padding: '12px 18px', fontSize: 15 }}>Level {level + 1} →</button>}
+            <button onClick={() => startGame(level)} style={{ ...btnStyle('#5a4a3a'), padding: '12px 18px', fontSize: 15 }}>🔄 Replay</button>
+            <button onClick={() => { setRunning(false); setScreen('levels'); }} style={{ ...btnStyle('#3a3a5a'), padding: '12px 18px', fontSize: 15 }}>📋 Levels</button>
+          </div>
+        </Overlay>
+      )}
+      {gameOver && !gameWon && (
+        <Overlay color="red">
+          <div style={{ fontSize: 48, marginBottom: 12 }}>😔</div>
+          <h2 style={{ color: '#f0e6d2', fontSize: 24, margin: '0 0 8px' }}>Drawer Full!</h2>
+          <p style={{ color: '#c4a888', fontSize: 14, margin: '0 0 20px' }}>{undosLeft > 0 ? 'Use an undo or try again!' : 'Better luck next time!'}</p>
+          <div style={{ display: 'flex', gap: 10 }}>
+            {undosLeft > 0 && undoStack.length > 0 && <button onClick={handleUndo} style={{ ...btnStyle('#7a5a2a'), flex: 1, padding: 14, fontSize: 16 }}>↩ Undo ({undosLeft})</button>}
+            <button onClick={() => startGame(level)} style={{ ...btnStyle('#2d7a2d'), flex: 1, padding: 14, fontSize: 16 }}>🔄 Retry</button>
+          </div>
+        </Overlay>
+      )}
+      {gameStuck && !gameWon && !isTrayMode && (
+        <Overlay color="amber">
+          <div style={{ fontSize: 48, marginBottom: 12 }}>🤔</div>
+          <h2 style={{ color: '#f0e6d2', fontSize: 24, margin: '0 0 8px' }}>No Moves Left</h2>
+          <div style={{ display: 'flex', gap: 10 }}>
+            <button onClick={doShuffle} style={{ ...btnStyle('#7a5a2a'), flex: 1, padding: 14, fontSize: 16 }}>🔀 Shuffle</button>
+            <button onClick={() => startGame(level)} style={{ ...btnStyle('#2d7a2d'), flex: 1, padding: 14, fontSize: 16 }}>🔄 Retry</button>
+          </div>
+        </Overlay>
+      )}
+      <style>{`@keyframes shake { 0%,100%{transform:translateX(0)} 20%{transform:translateX(-4px)} 40%{transform:translateX(4px)} 60%{transform:translateX(-3px)} 80%{transform:translateX(3px)} }`}</style>
+    </div>
+  );
+}
+
+function Overlay({ children, color = 'green' }) {
+  const bg = color === 'red' ? '#3a1a1a' : color === 'amber' ? '#3a2a1a' : '#1a3a1a';
+  const bdr = color === 'red' ? '#9a3a3a' : color === 'amber' ? '#9a6a3a' : '#4a9a4a';
+  return (
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.65)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}>
+      <div style={{ background: `linear-gradient(135deg, ${bg}, ${bg}ee)`, borderRadius: 24, padding: '40px 36px', textAlign: 'center', border: `2px solid ${bdr}`, boxShadow: '0 20px 60px rgba(0,0,0,0.5)', maxWidth: 420, width: '90%' }}>{children}</div>
+    </div>
+  );
+}
+
+const fullScreen = { minHeight: '100vh', background: 'linear-gradient(135deg, #0d3320 0%, #1a5c2a 50%, #0d3320 100%)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: "'Segoe UI', system-ui, -apple-system, sans-serif" };
+const cardStyle = { background: 'rgba(255,255,255,0.07)', backdropFilter: 'blur(20px)', borderRadius: 24, padding: '44px 36px', maxWidth: 460, width: '92%', textAlign: 'center', border: '1px solid rgba(255,255,255,0.12)', boxShadow: '0 20px 60px rgba(0,0,0,0.4)', position: 'relative' };
+const btnStyle = (bg) => ({ padding: '8px 12px', borderRadius: 10, border: '1px solid rgba(255,255,255,0.15)', background: bg, color: '#e8e0d4', fontSize: 13, fontWeight: 600, cursor: 'pointer', transition: 'all 0.15s', whiteSpace: 'nowrap' });
+const statStyle = { padding: '6px 10px', borderRadius: 8, background: 'rgba(255,255,255,0.07)', color: '#c4d4b8', fontSize: 13, fontWeight: 600, border: '1px solid rgba(255,255,255,0.08)' };
+const labelStyle = { color: '#c4d4b8', fontSize: 13, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 1 };
+const menuBtn = (active) => ({ flex: 1, padding: '12px 6px', borderRadius: 12, border: active ? '2px solid #6aad6a' : '2px solid rgba(255,255,255,0.1)', background: active ? 'rgba(106,173,106,0.15)' : 'rgba(255,255,255,0.04)', color: active ? '#a8e6a8' : '#8a9a82', fontSize: 14, fontWeight: 600, cursor: 'pointer', transition: 'all 0.2s' });
